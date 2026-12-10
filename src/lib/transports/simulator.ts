@@ -1,0 +1,138 @@
+import type { Transport } from '../protocol'
+
+/** Simulateur du firmware V5.1 : mêmes commandes, mêmes réponses, régulation simplifiée. */
+export function createSimulator(speed = 1): Transport {
+  const st = {
+    ambient: 11, primary: 14, secondary: 10, spider: 11, hum: 78, pres: 1008,
+    bootMs: Date.now() - 5 * 60_000,
+    on: [false, false, false],
+    usable: [true, true, false],
+    auto: [true, true, true],
+    cfg: {
+      CS1: 118, CS2: 78, CS3: 77, CS4: 79,
+      SENS1OFF: 0, SENS2OFF: 0, SENS3OFF: 0, SENS4OFF: 0,
+      TIMESENS: 5, VENTTRES: 20, HYSV: 2, HEATTRES: 20, HYSH: 2,
+      PW1: 100, PW2: 100, PW3: 100, PWMF: 250,
+      LEDMX: 100, L0H: 0, L1H: 80, L2H: 160, L0S: 255, L1S: 255, L2S: 255,
+    } as Record<string, number>,
+  }
+  // Test : ajouter ?nan à l'adresse simule un capteur d'ambiance en panne (le firmware écrit « nan »)
+  const ambientDown = typeof location !== 'undefined' && location.search.includes('nan')
+  let rx = ''
+  let closed = false
+
+  const dewPoint = () => {
+    const a = 17.271, b = 237.7
+    const g = (a * st.ambient) / (b + st.ambient) + Math.log(st.hum / 100)
+    return (b * g) / (a - g)
+  }
+  const power = () => {
+    let p = 0.1 * 12
+    if (st.on[0]) p += 1.8 * (st.cfg.PW1 / 100)
+    if (st.on[1]) p += 2.6 * (st.cfg.PW2 / 100)
+    if (st.on[2]) p += 2.6 * (st.cfg.PW3 / 100)
+    return p
+  }
+
+  const regulate = () => {
+    const c = st.cfg
+    const vt = c.VENTTRES / 10, vh = c.HYSV / 10, ht = c.HEATTRES / 10, hh = c.HYSH / 10
+    const d = Math.abs(st.primary - st.ambient)
+    if (st.usable[0] && st.auto[0]) {
+      if (d > vt + vh) st.on[0] = true
+      else if (d < vt - vh) st.on[0] = false
+    } else if (!st.usable[0]) st.on[0] = false
+    const dew = dewPoint()
+    for (const k of [1, 2]) {
+      if (st.usable[k] && st.auto[k]) {
+        if (st.secondary <= st.ambient + 2 && st.secondary <= dew + ht - hh) st.on[k] = true
+        else if (st.secondary >= st.ambient + 3 || st.secondary > dew + ht + hh) st.on[k] = false
+      } else if (!st.usable[k]) st.on[k] = false
+    }
+  }
+
+  // Physique : la température ambiante baisse (nuit), les miroirs la suivent avec de l'inertie.
+  const clock = Date.now()
+  const timer = setInterval(() => {
+    const dt = 1 * speed
+    const tt = (Date.now() - clock) / 1000 * speed
+    st.ambient = 11 - 4 * (1 - Math.exp(-tt / 1800)) + 0.15 * Math.sin(tt / 40) + (Math.random() - 0.5) * 0.04
+    st.hum = Math.min(97, 70 + 22 * (1 - Math.exp(-tt / 2400)) + (Math.random() - 0.5) * 0.3)
+    st.pres = 1008 + 0.4 * Math.sin(tt / 900) + (Math.random() - 0.5) * 0.05
+    st.primary += (st.ambient + 3 - st.primary) * (0.0009 * dt) - (st.on[0] ? 0.012 * dt : 0)
+    st.spider += (st.ambient - st.spider) * (0.01 * dt)
+    st.secondary += (st.ambient - 1.5 - st.secondary) * (0.004 * dt) + (st.on[1] ? 0.012 * dt : 0)
+    regulate()
+  }, 1000)
+
+  const fmt = (v: number, d = 2) => v.toFixed(d)
+
+  const handle = (cmd: string): string | null => {
+    const [name, arg] = cmd.split(',')
+    const c = st.cfg
+    switch (name) {
+      case 'C': return 'Regulator-v5.1#'
+      case 'V': return 'firmware dec.2024 : V5.1 (simulé)#'
+      case 'TIME': return `${Date.now() - st.bootMs}#`
+      case 'SAMBT': return `${fmt(st.ambient + c.SENS1OFF / 10)}#`
+      case 'SAMBH': return ambientDown ? 'nan#' : `${fmt(st.hum)}#`
+      case 'SAMBD': return ambientDown ? 'nan#' : `${fmt(dewPoint())}#`
+      case 'SAMBP': return `${fmt(st.pres)}#`
+      case 'SAMBA': return `${fmt(34)}#`
+      case 'S1T': return `${fmt(st.primary + c.SENS2OFF / 10)}#`
+      case 'S2T': return `${fmt(st.secondary + c.SENS3OFF / 10)}#`
+      case 'S3T': return `${fmt(st.spider + c.SENS4OFF / 10)}#`
+      case 'SENSEVOLT': return `${(12000 + Math.random() * 40).toFixed(0)}#`
+      case 'SENSECUR': return `${(power() / 12 * 1000).toFixed(0)}#`
+      case 'SENSEPOW': return `${(power() * 1000).toFixed(0)}#`
+      case 'SENSETPCB': return `${fmt(st.ambient + 9 + power())}#`
+      case 'ALERT': return '0#'
+      case 'REAS': return '#'
+      case 'SCA': return '64,77,78,79,118,#'
+      case 'RESDEF': return null
+      case 'RESETMCU': return null
+    }
+    let m = /^SW([UMS])([123])(C?)$/.exec(name)
+    if (m) {
+      const arr = m[1] === 'U' ? st.usable : m[1] === 'M' ? st.auto : st.on
+      const i = +m[2] - 1
+      if (m[3]) {
+        if (m[1] === 'S' && (!st.usable[i] || st.auto[i])) return null
+        arr[i] = !arr[i]
+        return null
+      }
+      return `${arr[i] ? 1 : 0}#`
+    }
+    if (name in c) {
+      if (arg === undefined) return `${c[name]}#`
+      c[name] = parseInt(arg)
+      return null
+    }
+    return null
+  }
+
+  const t: Transport = {
+    onData: () => {},
+    onClose: () => {},
+    async write(d) {
+      if (closed) throw new Error('Simulateur fermé')
+      rx += d
+      for (;;) {
+        const a = rx.indexOf('<'), b = rx.indexOf('>')
+        if (a < 0 || b < a) break
+        const cmd = rx.slice(a + 1, b)
+        rx = rx.slice(b + 1)
+        const reply = handle(cmd)
+        if (reply) setTimeout(() => !closed && t.onData(reply), 25)
+        if (cmd === 'RESETMCU') setTimeout(() => void t.close(), 100)
+      }
+    },
+    async close() {
+      if (closed) return
+      closed = true
+      clearInterval(timer)
+      t.onClose()
+    },
+  }
+  return t
+}
