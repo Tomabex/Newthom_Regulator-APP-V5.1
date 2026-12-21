@@ -34,12 +34,12 @@
     {#if app.status === 'connected'}
       <button onclick={() => confirm('Déconnecter le Regulator ?') && app.disconnect()}>Déconnecter</button>
     {:else}
-      <button class="primary" disabled={!supported || app.status === 'connecting'} onclick={() => app.connect()}>
+      <button class="primary" disabled={!supported || app.status === 'connecting' || app.flashing} onclick={() => app.connect()}>
         {app.status === 'connecting' ? 'Connexion…' : 'Connecter'}
       </button>
-      <button title="Choisir un autre port COM" disabled={!supported || app.status === 'connecting'}
+      <button title="Choisir un autre port COM" disabled={!supported || app.status === 'connecting' || app.flashing}
         onclick={() => app.connect({ choosePort: true })}>Port…</button>
-      <button title="Simulateur de boîtier (sans matériel)" disabled={app.status === 'connecting'}
+      <button title="Simulateur de boîtier (sans matériel)" disabled={app.status === 'connecting' || app.flashing}
         onclick={() => app.connect({ demo: true })}>Démo</button>
     {/if}
   </div>

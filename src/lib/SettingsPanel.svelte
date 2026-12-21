@@ -3,6 +3,7 @@
   import Dialog from './Dialog.svelte'
   import InfoBox from './InfoBox.svelte'
   import ConsoleBox from './ConsoleBox.svelte'
+  import FlashBox from './FlashBox.svelte'
   import { FIELDS, diffSettings, type FieldSpec, type SettingsValues } from './protocol'
 
   const groupTitles: Record<FieldSpec['group'], string> = {
@@ -17,7 +18,8 @@
   let draft = $state<SettingsValues | null>(null)
   let busy = $state(false)
   let msg = $state('')
-  let dlg = $state<'info' | 'console' | null>(null)
+  let dlg = $state<'info' | 'console' | 'flash' | null>(null)
+  let flashLocked = $state(false) // fenêtre de flashage non fermable pendant l'écriture
 
   async function load() {
     busy = true
@@ -62,6 +64,19 @@
     } finally { busy = false }
   }
 
+  async function restore() {
+    const s = app.savedSettings
+    if (!s || !confirm(`Renvoyer au Regulator les réglages sauvegardés le ${new Date(s.at).toLocaleString()} ?`)) return
+    busy = true
+    try {
+      const n = await app.restoreSavedSettings()
+      draft = app.settings ? { ...app.settings } : null
+      msg = `${n} réglage(s) restauré(s).`
+    } catch (e) {
+      msg = 'Restauration impossible : ' + (e instanceof Error ? e.message : e)
+    } finally { busy = false }
+  }
+
   async function scan() {
     busy = true
     try { await app.doScan() } catch (e) { msg = 'Scan impossible : ' + (e instanceof Error ? e.message : e) } finally { busy = false }
@@ -77,6 +92,7 @@
   <span class="grow"></span>
   <button onclick={() => (dlg = 'info')}>Infos</button>
   <button onclick={() => (dlg = 'console')}>Console</button>
+  <button disabled={busy} onclick={() => (dlg = 'flash')}>Mettre à jour le firmware…</button>
   <a class="btn" href="http://www.astrosurf.com/bex/NewthomRegulatorV5.html" target="_blank" rel="noreferrer">Aide</a>
   <button disabled={busy || !app.connected} onclick={() => guarded(() => app.restoreDefaults(), 'Les réglages du Regulator seront réinitialisés comme au premier jour. Continuer ?')}>Réglages d'usine</button>
   <button class="danger" disabled={busy || !app.connected} onclick={() => guarded(() => app.resetMcu(), 'Voulez-vous vraiment redémarrer le Regulator ? La connexion sera fermée.')}>Redémarrer le boîtier</button>
@@ -87,6 +103,21 @@
   <Dialog title="Informations" onclose={() => (dlg = null)}><InfoBox /></Dialog>
 {:else if dlg === 'console'}
   <Dialog title="Console firmware" onclose={() => (dlg = null)}><ConsoleBox /></Dialog>
+{:else if dlg === 'flash'}
+  <Dialog title="Mise à jour du firmware" locked={flashLocked} onclose={() => (dlg = null)}>
+    <FlashBox onbusy={(b) => (flashLocked = b)} />
+  </Dialog>
+{/if}
+
+{#if app.savedSettings && app.connected && draft}
+  <div class="card saved">
+    <span>
+      Réglages sauvegardés avant la mise à jour du firmware
+      ({new Date(app.savedSettings.at).toLocaleString()}{app.savedSettings.firmware ? ` - ${app.savedSettings.firmware}` : ''}).
+    </span>
+    <button class="primary" disabled={busy} onclick={restore}>Restaurer ces réglages</button>
+    <button disabled={busy} onclick={() => confirm('Oublier les réglages sauvegardés ?') && app.discardSavedSettings()}>Ignorer</button>
+  </div>
 {/if}
 
 {#if !app.connected}
@@ -143,4 +174,6 @@
   a.btn:hover { border-color: var(--accent); }
   .scan { margin-top: 10px; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
   .small { font-size: 12.5px; margin: 8px 0 0; }
+  .saved { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; border-color: var(--accent); }
+  .saved span { flex: 1; min-width: 260px; }
 </style>

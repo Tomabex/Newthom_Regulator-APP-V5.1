@@ -1,3 +1,13 @@
+<script module lang="ts">
+  // Réglages du graphique conservés quand on change d'onglet (le composant est alors détruit),
+  // et mémorisés dans le navigateur pour les prochaines sessions (séries cochées, échelle auto).
+  const PREFS_KEY = 'regulator.graph.prefs'
+  let viewScales: Record<string, [number, number]> = {} // zoom courant (mémoire seulement)
+  function loadPrefs(): { enabled?: Record<string, boolean>; autoScale?: boolean } {
+    try { return JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}') } catch { return {} }
+  }
+</script>
+
 <script lang="ts">
   import { untrack } from 'svelte'
   import uPlot from 'uplot'
@@ -34,8 +44,25 @@
   const DEFAULT_ON = new Set(['tAmb', 'tPri', 'tSec', 'dew', 'sw1', 'sw2'])
   const axisLabel = { temp: 'Température (°C)', hum: 'Humidité (%)', pres: 'Pression (hPa)', volt: 'Tension (V)', pow: 'Puissance (W)' }
 
-  let enabled = $state<Record<string, boolean>>(Object.fromEntries(SERIES.map((s) => [s.id, DEFAULT_ON.has(s.id)])))
-  let autoScale = $state(true)
+  const prefs = loadPrefs() // relu à chaque affichage de l'onglet
+  let enabled = $state<Record<string, boolean>>(
+    Object.fromEntries(SERIES.map((s) => [s.id, prefs.enabled?.[s.id] ?? DEFAULT_ON.has(s.id)])),
+  )
+  let autoScale = $state(prefs.autoScale ?? true)
+  $effect(() => {
+    const p = { enabled: { ...enabled }, autoScale }
+    try { localStorage.setItem(PREFS_KEY, JSON.stringify(p)) } catch { /* stockage indisponible */ }
+  })
+
+  function currentScales(): Record<string, [number, number]> {
+    const out: Record<string, [number, number]> = {}
+    if (plot && !autoScale) {
+      for (const [k, sc] of Object.entries(plot.scales)) {
+        if (sc.min != null && sc.max != null) out[k] = [sc.min, sc.max]
+      }
+    }
+    return out
+  }
   let host: HTMLDivElement
   let plot: uPlot | null = null
 
@@ -51,12 +78,7 @@
     // ramène alors le défilement en haut) : on fige la hauteur le temps de la reconstruction.
     host.style.minHeight = host.offsetHeight + 'px'
     // et on conserve le zoom courant (si « Échelle auto » est décochée)
-    const saved: Record<string, [number, number]> = {}
-    if (plot && !autoScale) {
-      for (const [k, sc] of Object.entries(plot.scales)) {
-        if (sc.min != null && sc.max != null) saved[k] = [sc.min, sc.max]
-      }
-    }
+    const saved = plot ? currentScales() : autoScale ? {} : viewScales
     plot?.destroy()
     plot = null
     const act = SERIES.filter((s) => enabled[s.id])
@@ -187,7 +209,7 @@
   $effect(() => {
     const ro = new ResizeObserver(() => plot?.setSize(chartSize()))
     ro.observe(host)
-    return () => { ro.disconnect(); plot?.destroy(); plot = null }
+    return () => { ro.disconnect(); viewScales = currentScales(); plot?.destroy(); plot = null }
   })
 
   const n = $derived(app.history.length)

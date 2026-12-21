@@ -1,4 +1,4 @@
-// Protocole série du Newthom Regulator V5.1 (firmware SAMD21).
+// Protocole série du Newthom Regulator V5.x (firmware SAMD21), compatible V5.1 et V5.2-dec26.
 // Requête : <CMD> ou <CMD,valeur>   Réponse : valeur#   (les setters ne répondent pas)
 
 export interface Transport {
@@ -211,15 +211,29 @@ export const MEASURE_LABELS: Partial<Record<keyof Live, string>> = {
 
 const MEASURE_CMDS = [
   'TIME', 'SAMBT', 'SAMBH', 'SAMBD', 'SAMBP', 'SAMBA', 'S1T', 'S2T', 'S3T',
-  'SENSEVOLT', 'SENSECUR', 'SENSEPOW', 'SENSETPCB',
+  'SENSEVOLT', 'SENSECUR', 'SENSEPOW', 'SENSETPCB', 'TSLU', 'TIMESENS',
 ]
+
+/**
+ * Le capteur d'ambiance (BME280) est-il périmé ?
+ * Depuis la V5.2, SAMBT/SAMBH/SAMBD/SAMBP renvoient la dernière valeur valide (jamais « nan », pour le
+ * driver ASCOM) et TSLU donne l'âge de cette mesure en secondes (-1 : aucune mesure valide depuis le
+ * démarrage). Une mesure plus vieille que 3 relevés (15 s min.) est considérée invalide.
+ */
+export function ambientStale(tslu: number, pollS: number): boolean {
+  if (!(tslu >= 0)) return true // -1 ou réponse invalide
+  return tslu > Math.max(15, 3 * (Number.isFinite(pollS) ? pollS : 5))
+}
 
 export async function readMeasures(c: Io): Promise<Live> {
   const r = (await c.queryMany(MEASURE_CMDS)).map((x, i) => num(x, MEASURE_CMDS[i]))
-  const [time, tAmb, hum, dew, pres, alt, tPri, tSec, tSpi, volt, cur, pow, tPcb] = r
+  const [time, tAmb, hum, dew, pres, alt, tPri, tSec, tSpi, volt, cur, pow, tPcb, tslu, poll] = r
+  // ambiance périmée -> NaN : signalée « sans valeur valide » et absente des graphiques
+  const amb = (v: number) => (ambientStale(tslu, poll) ? NaN : v)
   return {
-    t: Date.now() / 1000, mcu: time / 1000, tAmb, tPri, tSec, tSpi, hum, dew, pres, tPcb,
-    volt: volt / 1000, cur, pow: pow / 1000, alt: Number.isNaN(alt) ? alt : Math.max(0, alt), sw: [0, 0, 0],
+    t: Date.now() / 1000, mcu: time / 1000, tAmb: amb(tAmb), tPri, tSec, tSpi, hum: amb(hum), dew: amb(dew),
+    pres: amb(pres), tPcb, volt: volt / 1000, cur, pow: pow / 1000,
+    alt: amb(Number.isNaN(alt) ? alt : Math.max(0, alt)), sw: [0, 0, 0],
   }
 }
 
@@ -251,10 +265,10 @@ export interface FieldSpec {
 
 const f = (s: FieldSpec) => s
 export const FIELDS: FieldSpec[] = [
-  f({ key: 'cs1', label: 'Capteur ambiance (BME280)', get: 'CS1', set: 'CS1', min: 1, max: 126, group: 'sensors' }),
-  f({ key: 'cs2', label: 'Capteur miroir primaire', get: 'CS2', set: 'CS2', min: 1, max: 126, group: 'sensors' }),
-  f({ key: 'cs3', label: 'Capteur miroir secondaire', get: 'CS3', set: 'CS3', min: 1, max: 126, group: 'sensors' }),
-  f({ key: 'cs4', label: 'Capteur araignée', get: 'CS4', set: 'CS4', min: 1, max: 126, group: 'sensors' }),
+  f({ key: 'cs1', label: 'Capteur ambiance (BME280)', get: 'CS1', set: 'CS1', min: 8, max: 119, group: 'sensors' }),
+  f({ key: 'cs2', label: 'Capteur miroir primaire', get: 'CS2', set: 'CS2', min: 8, max: 119, group: 'sensors' }),
+  f({ key: 'cs3', label: 'Capteur miroir secondaire', get: 'CS3', set: 'CS3', min: 8, max: 119, group: 'sensors' }),
+  f({ key: 'cs4', label: 'Capteur araignée', get: 'CS4', set: 'CS4', min: 8, max: 119, group: 'sensors' }),
   f({ key: 'of1', label: 'Offset ambiance', get: 'SENS1OFF', set: 'SENS1OFF', min: -100, max: 100, scale: 10, unit: '°C', group: 'sensors' }),
   f({ key: 'of2', label: 'Offset primaire', get: 'SENS2OFF', set: 'SENS2OFF', min: -100, max: 100, scale: 10, unit: '°C', group: 'sensors' }),
   f({ key: 'of3', label: 'Offset secondaire', get: 'SENS3OFF', set: 'SENS3OFF', min: -100, max: 100, scale: 10, unit: '°C', group: 'sensors' }),

@@ -1,14 +1,16 @@
 <script lang="ts">
   import type { Snippet } from 'svelte'
-  let { title, onclose, children }: { title: string; onclose: () => void; children: Snippet } = $props()
+  // locked : fermeture impossible (Échap, clic à côté, ✕) - ex. pendant un flashage
+  let { title, onclose, children, locked = false }: { title: string; onclose: () => void; children: Snippet; locked?: boolean } = $props()
   let el: HTMLDialogElement
   $effect(() => { el.showModal() })
 </script>
 
-<dialog bind:this={el} {onclose} onclick={(e) => { if (e.target === el) el.close() }}>
+<dialog bind:this={el} {onclose} oncancel={(e) => { if (locked) e.preventDefault() }}
+  onclick={(e) => { if (e.target === el && !locked) el.close() }}>
   <div class="head">
     <h2>{title}</h2>
-    <button onclick={() => el.close()} aria-label="Fermer">✕</button>
+    <button onclick={() => el.close()} aria-label="Fermer" disabled={locked}>✕</button>
   </div>
   {@render children()}
 </dialog>

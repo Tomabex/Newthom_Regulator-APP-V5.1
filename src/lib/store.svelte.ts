@@ -10,6 +10,23 @@ export type Status = 'disconnected' | 'connecting' | 'connected'
 
 const POLL_MS = 5000
 const MAX_FAILS = 3
+const SAVED_KEY = 'regulator.settingsBeforeFlash'
+
+/** Réglages sauvegardés avant une mise à jour du firmware (le flashage efface la mémoire de réglages). */
+export interface SavedSettings {
+  at: number // date (ms)
+  firmware: string
+  values: SettingsValues
+}
+
+function loadSaved(): SavedSettings | null {
+  try {
+    const s = localStorage.getItem(SAVED_KEY)
+    return s ? (JSON.parse(s) as SavedSettings) : null
+  } catch {
+    return null
+  }
+}
 
 class AppState {
   status = $state<Status>('disconnected')
@@ -25,6 +42,8 @@ class AppState {
   rev = $state(0) // incrémenté à chaque nouvel échantillon (déclenche les graphiques)
   settings = $state<SettingsValues | null>(null)
   scan = $state<number[] | null>(null)
+  savedSettings = $state<SavedSettings | null>(loadSaved())
+  flashing = $state(false) // mise à jour du firmware en cours (connexion bloquée)
 
   private client: RegulatorClient | null = null
   private timer: ReturnType<typeof setTimeout> | null = null
@@ -48,7 +67,7 @@ class AppState {
   }
 
   async connect(opts: { demo?: boolean; choosePort?: boolean } = {}) {
-    if (this.status !== 'disconnected') return
+    if (this.status !== 'disconnected' || this.flashing) return
     this.status = 'connecting'
     this.error = ''
     this.demo = !!opts.demo
@@ -193,6 +212,38 @@ class AppState {
   raw(cmd: string) {
     if (!this.client) return Promise.resolve('Non connecté')
     return this.client.raw(cmd.replace(/^<|>$/g, ''))
+  }
+
+  // ───────────── Mise à jour du firmware ─────────────
+
+  /**
+   * Avant flashage : sauvegarde (facultative) des réglages actuels du boîtier, puis libération du port.
+   * Renvoie true si une sauvegarde a été faite.
+   */
+  async prepareFirmwareUpdate(keepSettings: boolean): Promise<boolean> {
+    let saved = false
+    if (keepSettings && this.client && this.connected) {
+      const values = await this.client.exclusive((io) => readSettings(io))
+      this.savedSettings = { at: Date.now(), firmware: this.firmware, values }
+      localStorage.setItem(SAVED_KEY, JSON.stringify(this.savedSettings))
+      saved = true
+    }
+    await this.disconnect()
+    return saved
+  }
+
+  /** Après flashage et reconnexion : renvoie au boîtier les réglages sauvegardés. */
+  async restoreSavedSettings(): Promise<number> {
+    if (!this.client || !this.savedSettings) return 0
+    if (!this.settings) await this.loadSettings()
+    const n = await this.saveSettings({ ...this.settings!, ...this.savedSettings.values })
+    this.discardSavedSettings()
+    return n
+  }
+
+  discardSavedSettings() {
+    this.savedSettings = null
+    localStorage.removeItem(SAVED_KEY)
   }
 
   async resetHistory() {
