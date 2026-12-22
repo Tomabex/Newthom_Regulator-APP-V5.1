@@ -8,12 +8,13 @@
 
   const groupTitles: Record<FieldSpec['group'], string> = {
     sensors: 'Capteurs : adresses I2C et offsets',
+    current: 'Capteur de courant (carte)',
     regulation: 'Régulation',
     pwm: 'PWM',
     channels: 'Voies équipées',
     leds: 'LED du boîtier',
   }
-  const order: FieldSpec['group'][] = ['sensors', 'regulation', 'pwm', 'channels', 'leds']
+  const order: FieldSpec['group'][] = ['sensors', 'current', 'regulation', 'pwm', 'channels', 'leds']
 
   let draft = $state<SettingsValues | null>(null)
   let busy = $state(false)
@@ -134,7 +135,9 @@
           {@const dirty = app.settings![s.key] !== draft[s.key]}
           <div class="row" class:dirty>
             <label for={s.key}>{s.label}</label>
-            {#if s.toggle}
+            {#if s.readonly}
+              <output class="mono ro" id={s.key}>{show(s, draft[s.key])}{s.unit ? ' ' + s.unit : ''}</output>
+            {:else if s.toggle}
               <input id={s.key} type="checkbox" checked={!!draft[s.key]}
                 onchange={(e) => (draft![s.key] = e.currentTarget.checked ? 1 : 0)} />
             {:else}
@@ -151,6 +154,9 @@
               <p class="muted small">Défauts : 118 = ambiance, 64 = capteur de courant (carte).</p>
             {/if}
           </div>
+        {/if}
+        {#if g === 'current'}
+          <p class="muted small">INA228 soudé sur la carte, adresse I2C fixe 64. Le courant maximal attendu (5 A d'origine) est pris en compte après redémarrage du boîtier. Le shunt n'est pas modifiable depuis l'application.</p>
         {/if}
         {#if g === 'pwm'}
           <p class="muted small">Un PWM trop faible peut empêcher les ventilateurs de tourner (testé OK jusqu'à 30 % avec 3 ventilateurs de 55 mm).</p>
@@ -169,6 +175,7 @@
   .row input[type='checkbox'] { justify-self: end; margin-right: 50px; grid-column: 2 / 4; width: 18px; height: 18px; }
   .row.dirty { background: rgba(95, 179, 255, 0.1); }
   output { text-align: right; font-size: 14px; }
+  output.ro { grid-column: 2 / 4; }
   .msg { color: var(--accent); }
   a.btn { font: inherit; color: var(--text); background: var(--panel2); border: 1px solid var(--border); border-radius: 6px; padding: 6px 14px; text-decoration: none; }
   a.btn:hover { border-color: var(--accent); }

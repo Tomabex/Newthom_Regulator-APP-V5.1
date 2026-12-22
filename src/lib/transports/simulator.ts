@@ -15,6 +15,7 @@ export function createSimulator(speed = 1): Transport {
       TIMESENS: 5, VENTTRES: 20, HYSV: 2, HEATTRES: 20, HYSH: 2,
       PW1: 100, PW2: 100, PW3: 100, PWMF: 250,
       LEDMX: 100, L0H: 0, L1H: 80, L2H: 160, L0S: 255, L1S: 255, L2S: 255,
+      SENSEMXC: 5, SENSERV: 20,
     } as Record<string, number>,
   }
   // Tests du capteur d'ambiance (BME280), paramètres d'adresse :

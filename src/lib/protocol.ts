@@ -260,7 +260,8 @@ export interface FieldSpec {
   step?: number
   scale?: number // valeur affichée = brut / scale
   unit?: string
-  group: 'sensors' | 'regulation' | 'pwm' | 'channels' | 'leds'
+  readonly?: boolean // affiché seulement, jamais renvoyé au boîtier
+  group: 'sensors' | 'current' | 'regulation' | 'pwm' | 'channels' | 'leds'
 }
 
 const f = (s: FieldSpec) => s
@@ -273,6 +274,10 @@ export const FIELDS: FieldSpec[] = [
   f({ key: 'of2', label: 'Offset primaire', get: 'SENS2OFF', set: 'SENS2OFF', min: -100, max: 100, scale: 10, unit: '°C', group: 'sensors' }),
   f({ key: 'of3', label: 'Offset secondaire', get: 'SENS3OFF', set: 'SENS3OFF', min: -100, max: 100, scale: 10, unit: '°C', group: 'sensors' }),
   f({ key: 'of4', label: 'Offset araignée', get: 'SENS4OFF', set: 'SENS4OFF', min: -100, max: 100, scale: 10, unit: '°C', group: 'sensors' }),
+  // Capteur de courant de la carte (INA228, adresse fixe 0x40). Le shunt reste en lecture seule :
+  // <SENSERV,x> du firmware fait une division entière et enregistrerait 0.
+  f({ key: 'imax', label: 'Courant maximal attendu', get: 'SENSEMXC', set: 'SENSEMXC', min: 1, max: 8, unit: 'A', group: 'current' }),
+  f({ key: 'shunt', label: 'Résistance de shunt', get: 'SENSERV', min: 0, max: 1000, unit: 'mΩ', readonly: true, group: 'current' }),
   f({ key: 'poll', label: 'Intervalle de relevé', get: 'TIMESENS', set: 'TIMESENS', min: 2, max: 60, unit: 's', group: 'regulation' }),
   f({ key: 'vt', label: 'Seuil de ventilation', get: 'VENTTRES', set: 'VENTTRES', min: 0, max: 100, scale: 10, unit: '°C', group: 'regulation' }),
   f({ key: 'vh', label: 'Hystérésis ventilation', get: 'HYSV', set: 'HYSV', min: 0, max: 10, scale: 10, unit: '°C', group: 'regulation' }),
@@ -308,7 +313,7 @@ export async function readSettings(c: Io): Promise<SettingsValues> {
 }
 
 export function diffSettings(before: SettingsValues, after: SettingsValues): FieldSpec[] {
-  return FIELDS.filter((s) => before[s.key] !== after[s.key])
+  return FIELDS.filter((s) => !s.readonly && before[s.key] !== after[s.key])
 }
 
 /** Applique les différences ; renvoie le nombre de réglages modifiés. */
